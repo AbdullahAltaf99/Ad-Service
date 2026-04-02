@@ -1,0 +1,22 @@
+<----For Android--->
+
+Add the AdMob app ID,'android/app/src/main/AndroidManifest.xml file by adding a <meta-data> tag with the name com.google.android.gms.ads.APPLICATION_ID. For android:value, insert your own app ID in quotes as shown:
+
+
+<manifest>
+    <application>
+        <!-- Sample AdMob app ID: ca-app-pub-3940256099942544~3347511713 -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-xxxxxxxxxxxxxxxx~yyyyyyyyyy"/>
+    <application>
+<manifest>
+
+<----For Ios--->
+
+
+In your app's ios/Runner/Info.plist file, add a GADApplicationIdentifier key with a string value of your AdMob app ID, as identified in the AdMob web interface:
+
+
+<key>GADApplicationIdentifier</key>
+<string>ca-app-pub-################~##########</string>
