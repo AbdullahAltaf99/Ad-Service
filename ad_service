@@ -1,306 +1,454 @@
 import 'dart:developer';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
+class AdIds {
+  AdIds._();
+
+   static const String _iosBanner        = 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX';
+  static const String _iosInterstitial   = 'ca-app-pub-6646856872395799/7719241988';
+  static const String _iosRewarded       = 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX';
+  static const String _iosRewardedInter  = 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX';
+  static const String _iosAppOpen        = 'ca-app-pub-6646856872395799/3779996974';
+  static const String _iosNative         = 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX';
+
+   static const String _androidBanner        = 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX';
+  static const String _androidInterstitial   = 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX';
+  static const String _androidRewarded       = 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX';
+  static const String _androidRewardedInter  = 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX';
+  static const String _androidAppOpen        = 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX';
+  static const String _androidNative         = 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX';
+
+   static const String _testBanner        = 'ca-app-pub-3940256099942544/6300978111';
+  static const String _testInterstitial   = 'ca-app-pub-3940256099942544/1033173712';
+  static const String _testRewarded       = 'ca-app-pub-3940256099942544/5224354917';
+  static const String _testRewardedInter  = 'ca-app-pub-3940256099942544/5354046379';
+  static const String _testAppOpen        = 'ca-app-pub-3940256099942544/9257395921';
+  static const String _testNativeAndroid  = 'ca-app-pub-3940256099942544/2247696110';
+  static const String _testNativeIos      = 'ca-app-pub-3940256099942544/3986624511';
+
+   static bool get _isRelease => const bool.fromEnvironment('dart.vm.product');
+
+  static String get banner {
+    if (!_isRelease) return _testBanner;
+    return Platform.isIOS ? _iosBanner : _androidBanner;
+  }
+
+  static String get interstitial {
+    if (!_isRelease) return _testInterstitial;
+    return Platform.isIOS ? _iosInterstitial : _androidInterstitial;
+  }
+
+  static String get rewarded {
+    if (!_isRelease) return _testRewarded;
+    return Platform.isIOS ? _iosRewarded : _androidRewarded;
+  }
+
+  static String get rewardedInterstitial {
+    if (!_isRelease) return _testRewardedInter;
+    return Platform.isIOS ? _iosRewardedInter : _androidRewardedInter;
+  }
+
+  static String get appOpen {
+    if (!_isRelease) return _testAppOpen;
+    return Platform.isIOS ? _iosAppOpen : _androidAppOpen;
+  }
+
+  static String get native {
+    if (!_isRelease) {
+      return Platform.isIOS ? _testNativeIos : _testNativeAndroid;
+    }
+    return Platform.isIOS ? _iosNative : _androidNative;
+  }
+}
+
 class AdsService {
-  // ------------------ Singleton ------------------
   AdsService._private();
   static final AdsService instance = AdsService._private();
 
-  // ------------------ Ad IDs ------------------
-  final String bannerId = 'ca-app-pub-3940256099942544/6300978111';
-  final String interstitialId = 'ca-app-pub-3940256099942544/1033173712';
-  final String rewardedId = 'ca-app-pub-3940256099942544/5224354917';
-  final String rewardedInterstitialId =
-      'ca-app-pub-3940256099942544/5354046379';
-  final String appOpenId = 'ca-app-pub-3940256099942544/9257395921';
-  final String nativeId = 'ca-app-pub-3940256099942544/2247696110';
-
-  // ------------------ Ads ------------------
-  BannerAd? _bannerAd;
-  InterstitialAd? _interstitialAd;
-  RewardedAd? _rewardedAd;
+  // ── State ────────────────────────────────────────────────
+  BannerAd?              _bannerAd;
+  InterstitialAd?        _interstitialAd;
+  RewardedAd?            _rewardedAd;
   RewardedInterstitialAd? _rewardedInterstitialAd;
-  AppOpenAd? _appOpenAd;
+  AppOpenAd?             _appOpenAd;
+  final List<NativeAd>   _nativeAds = [];
 
-  final List<NativeAd> _nativeAds = [];
+  bool _isInitialized   = false;
+  bool _isShowingAd     = false;
+  bool _isPremiumUser   = false;
 
-  bool _isShowingAd = false;
+   int _clickCount             = 0;
+  int interstitialFrequency   = 2;
 
-  // ------------------ Frequency Control ------------------
-  int _clickCount = 0;
-  final int interstitialFrequency = 3;
+   static const Duration _retryDelay = Duration(seconds: 30);
+  static const int _maxRetries      = 3;
 
-  // ------------------ Init ------------------
-  void init({bool enableNative = false}) async {
-    await MobileAds.instance.initialize();
+   Future<void> init({
+    bool loadNative     = false,
+    int  nativeCount    = 2,
+    bool isPremiumUser  = false,
+  }) async {
+    if (_isInitialized) return;
 
-    loadBannerAd();
-    loadInterstitialAd();
-    loadRewardedAd();
-    loadRewardedInterstitialAd();
-    loadAppOpenAd();
+    _isPremiumUser = isPremiumUser;
 
-    if (enableNative) {
-      loadMultipleNativeAds(3);
+    final status = await MobileAds.instance.initialize();
+    final adapters = status.adapterStatuses;
+    adapters.forEach((key, value) {
+      log('📦 Adapter [$key]: ${value.state} — ${value.description}');
+    });
+
+    _isInitialized = true;
+    log('✅ MobileAds initialized');
+
+    if (_isPremiumUser) {
+      log('👑 Premium user — ads suppressed');
+      return;
+    }
+
+     await Future.wait([
+      loadBannerAd(),
+      _loadInterstitialAd(),
+      _loadRewardedAd(),
+      _loadRewardedInterstitialAd(),
+      _loadAppOpenAd(),
+    ]);
+
+    if (loadNative) _loadMultipleNativeAds(nativeCount);
+  }
+
+   void setPremiumUser(bool value) {
+    _isPremiumUser = value;
+    if (value) {
+      log('👑 Premium activated — disposing ads');
+      disposeAll();
     }
   }
 
-  // ================== BANNER ==================
-  Future<void> loadBannerAd() async {
+   Future<void> loadBannerAd({int retryCount = 0}) async {
+    if (_isPremiumUser) return;
     _bannerAd?.dispose();
+    _bannerAd = null;
 
     _bannerAd = BannerAd(
       size: AdSize.banner,
-      adUnitId: bannerId,
+      adUnitId: AdIds.banner,
       request: const AdRequest(),
       listener: BannerAdListener(
-        onAdLoaded: (ad) => log("✅ Banner Loaded"),
+        onAdLoaded: (_) => log('✅ Banner loaded'),
         onAdFailedToLoad: (ad, error) {
-          log("❌ Banner Failed: $error");
+          log('❌ Banner failed (attempt $retryCount): $error');
           ad.dispose();
           _bannerAd = null;
-
-          Future.delayed(const Duration(seconds: 5), loadBannerAd);
+          if (retryCount < _maxRetries) {
+            Future.delayed(
+              _retryDelay,
+                  () => loadBannerAd(retryCount: retryCount + 1),
+            );
+          }
         },
+        onAdImpression: (_) => log('👁 Banner impression'),
       ),
     );
 
     await _bannerAd!.load();
   }
 
+  /// Use inside any widget: `AdsService.instance.bannerWidget()`
   Widget bannerWidget() {
-    if (_bannerAd == null) return const SizedBox();
-
+    if (_isPremiumUser || _bannerAd == null) return const SizedBox.shrink();
     return SizedBox(
       height: _bannerAd!.size.height.toDouble(),
-      width: _bannerAd!.size.width.toDouble(),
-      child: AdWidget(ad: _bannerAd!),
+      width:  _bannerAd!.size.width.toDouble(),
+      child:  AdWidget(ad: _bannerAd!),
     );
   }
 
-  // ================== INTERSTITIAL ==================
-  void loadInterstitialAd() {
-    InterstitialAd.load(
-      adUnitId: interstitialId,
+   Future<void> _loadInterstitialAd({int retryCount = 0}) async {
+    if (_isPremiumUser) return;
+
+    await InterstitialAd.load(
+      adUnitId: AdIds.interstitial,
       request: const AdRequest(),
       adLoadCallback: InterstitialAdLoadCallback(
         onAdLoaded: (ad) {
           _interstitialAd = ad;
-          log("✅ Interstitial Loaded");
+          log('✅ Interstitial loaded');
         },
         onAdFailedToLoad: (error) {
-          log("❌ Interstitial Failed: $error");
+          log('❌ Interstitial failed (attempt $retryCount): $error');
           _interstitialAd = null;
-
-          Future.delayed(const Duration(seconds: 5), loadInterstitialAd);
+          if (retryCount < _maxRetries) {
+            Future.delayed(
+              _retryDelay,
+                  () => _loadInterstitialAd(retryCount: retryCount + 1),
+            );
+          }
         },
       ),
     );
   }
 
-  void showInterstitialAd() {
-    if (_interstitialAd == null || _isShowingAd) return;
+   void showInterstitialAd({VoidCallback? onClosed}) {
+    if (_isPremiumUser || _interstitialAd == null || _isShowingAd) return;
 
     _interstitialAd!.fullScreenContentCallback = FullScreenContentCallback(
-      onAdShowedFullScreenContent: (ad) => _isShowingAd = true,
+      onAdShowedFullScreenContent: (_) => _isShowingAd = true,
       onAdDismissedFullScreenContent: (ad) {
         _isShowingAd = false;
         ad.dispose();
         _interstitialAd = null;
-        loadInterstitialAd();
+        _loadInterstitialAd();
+        onClosed?.call();
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
+        log('❌ Interstitial show failed: $error');
         _isShowingAd = false;
         ad.dispose();
         _interstitialAd = null;
-        loadInterstitialAd();
+        _loadInterstitialAd();
+        onClosed?.call();
       },
     );
 
     _interstitialAd!.show();
+    log('📺 Interstitial shown');
   }
 
-  void showInterstitialWithControl() {
+   void showInterstitialWithFrequency({VoidCallback? onClosed}) {
+    if (_isPremiumUser) return;
     _clickCount++;
-
+    log('🖱 Click count: $_clickCount');
     if (_clickCount % interstitialFrequency == 0) {
-      showInterstitialAd();
+      showInterstitialAd(onClosed: onClosed);
     }
   }
 
-  // ================== REWARDED ==================
-  void loadRewardedAd() {
-    RewardedAd.load(
-      adUnitId: rewardedId,
+   Future<void> _loadRewardedAd({int retryCount = 0}) async {
+    if (_isPremiumUser) return;
+
+    await RewardedAd.load(
+      adUnitId: AdIds.rewarded,
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
           _rewardedAd = ad;
-          log("✅ Rewarded Loaded");
+          log('✅ Rewarded loaded');
         },
         onAdFailedToLoad: (error) {
-          log("❌ Rewarded Failed: $error");
+          log('❌ Rewarded failed (attempt $retryCount): $error');
           _rewardedAd = null;
-
-          Future.delayed(const Duration(seconds: 5), loadRewardedAd);
+          if (retryCount < _maxRetries) {
+            Future.delayed(
+              _retryDelay,
+                  () => _loadRewardedAd(retryCount: retryCount + 1),
+            );
+          }
         },
       ),
     );
   }
 
-  void showRewardedAd(VoidCallback onReward) {
-    if (_rewardedAd == null || _isShowingAd) return;
+   void showRewardedAd({
+    required VoidCallback onRewarded,
+    VoidCallback? onClosed,
+    VoidCallback? onNotReady,
+  }) {
+    if (_rewardedAd == null || _isShowingAd) {
+      log('⚠️ Rewarded not ready');
+      onNotReady?.call();
+      return;
+    }
 
     _rewardedAd!.fullScreenContentCallback = FullScreenContentCallback(
-      onAdShowedFullScreenContent: (ad) => _isShowingAd = true,
+      onAdShowedFullScreenContent: (_) => _isShowingAd = true,
       onAdDismissedFullScreenContent: (ad) {
         _isShowingAd = false;
         ad.dispose();
         _rewardedAd = null;
-        loadRewardedAd();
+        _loadRewardedAd();
+        onClosed?.call();
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
+        log('❌ Rewarded show failed: $error');
         _isShowingAd = false;
         ad.dispose();
         _rewardedAd = null;
-        loadRewardedAd();
+        _loadRewardedAd();
+        onClosed?.call();
       },
     );
 
-    _rewardedAd!.show(onUserEarnedReward: (ad, reward) => onReward());
+    _rewardedAd!.show(onUserEarnedReward: (_, __) => onRewarded());
+    log('🎁 Rewarded shown');
   }
 
-  // ================== REWARDED INTERSTITIAL ==================
-  void loadRewardedInterstitialAd() {
-    RewardedInterstitialAd.load(
-      adUnitId: rewardedInterstitialId,
+  bool get isRewardedReady => _rewardedAd != null && !_isShowingAd;
+
+   Future<void> _loadRewardedInterstitialAd({int retryCount = 0}) async {
+    if (_isPremiumUser) return;
+
+    await RewardedInterstitialAd.load(
+      adUnitId: AdIds.rewardedInterstitial,
       request: const AdRequest(),
       rewardedInterstitialAdLoadCallback: RewardedInterstitialAdLoadCallback(
         onAdLoaded: (ad) {
           _rewardedInterstitialAd = ad;
-          log("✅ Rewarded Interstitial Loaded");
+          log('✅ Rewarded Interstitial loaded');
         },
         onAdFailedToLoad: (error) {
-          log("❌ Rewarded Interstitial Failed: $error");
+          log('❌ Rewarded Interstitial failed (attempt $retryCount): $error');
           _rewardedInterstitialAd = null;
-
-          Future.delayed(
-            const Duration(seconds: 5),
-            loadRewardedInterstitialAd,
-          );
+          if (retryCount < _maxRetries) {
+            Future.delayed(
+              _retryDelay,
+                  () => _loadRewardedInterstitialAd(retryCount: retryCount + 1),
+            );
+          }
         },
       ),
     );
   }
 
-  void showRewardedInterstitialAd(VoidCallback onReward) {
-    if (_rewardedInterstitialAd == null || _isShowingAd) return;
+  void showRewardedInterstitialAd({
+    required VoidCallback onRewarded,
+    VoidCallback? onClosed,
+  }) {
+    if (_isPremiumUser || _rewardedInterstitialAd == null || _isShowingAd) return;
 
     _rewardedInterstitialAd!.fullScreenContentCallback =
         FullScreenContentCallback(
-          onAdShowedFullScreenContent: (ad) => _isShowingAd = true,
+          onAdShowedFullScreenContent: (_) => _isShowingAd = true,
           onAdDismissedFullScreenContent: (ad) {
             _isShowingAd = false;
             ad.dispose();
             _rewardedInterstitialAd = null;
-            loadRewardedInterstitialAd();
+            _loadRewardedInterstitialAd();
+            onClosed?.call();
           },
           onAdFailedToShowFullScreenContent: (ad, error) {
+            log('❌ RewardedInterstitial show failed: $error');
             _isShowingAd = false;
             ad.dispose();
             _rewardedInterstitialAd = null;
-            loadRewardedInterstitialAd();
+            _loadRewardedInterstitialAd();
+            onClosed?.call();
           },
         );
 
     _rewardedInterstitialAd!.show(
-      onUserEarnedReward: (ad, reward) => onReward(),
+      onUserEarnedReward: (_, __) => onRewarded(),
     );
+    log('🎁 Rewarded Interstitial shown');
   }
 
-  // ================== APP OPEN ==================
-  void loadAppOpenAd() {
-    AppOpenAd.load(
-      adUnitId: appOpenId,
+   Future<void> _loadAppOpenAd({int retryCount = 0}) async {
+    if (_isPremiumUser) return;
+
+    await AppOpenAd.load(
+      adUnitId: AdIds.appOpen,
       request: const AdRequest(),
       adLoadCallback: AppOpenAdLoadCallback(
         onAdLoaded: (ad) {
           _appOpenAd = ad;
-          log("✅ AppOpen Loaded");
+          log('✅ AppOpen loaded');
         },
         onAdFailedToLoad: (error) {
-          log("❌ AppOpen Failed: $error");
+          log('❌ AppOpen failed (attempt $retryCount): $error');
           _appOpenAd = null;
-
-          Future.delayed(const Duration(seconds: 5), loadAppOpenAd);
+          if (retryCount < _maxRetries) {
+            Future.delayed(
+              _retryDelay,
+                  () => _loadAppOpenAd(retryCount: retryCount + 1),
+            );
+          }
         },
       ),
     );
   }
 
-  void showAppOpenAd() {
-    if (_appOpenAd == null || _isShowingAd) return;
+  void showAppOpenAd({VoidCallback? onClosed}) {
+    if (_isPremiumUser || _appOpenAd == null || _isShowingAd) return;
 
     _appOpenAd!.fullScreenContentCallback = FullScreenContentCallback(
-      onAdShowedFullScreenContent: (ad) => _isShowingAd = true,
+      onAdShowedFullScreenContent: (_) => _isShowingAd = true,
       onAdDismissedFullScreenContent: (ad) {
         _isShowingAd = false;
         ad.dispose();
         _appOpenAd = null;
-        loadAppOpenAd();
+        _loadAppOpenAd();
+        onClosed?.call();
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
+        log('❌ AppOpen show failed: $error');
         _isShowingAd = false;
         ad.dispose();
         _appOpenAd = null;
-        loadAppOpenAd();
+        _loadAppOpenAd();
+        onClosed?.call();
       },
     );
 
     _appOpenAd!.show();
+    log('🚀 AppOpen shown');
   }
 
-  // ================== NATIVE ==================
-  void loadMultipleNativeAds(int count) {
+   void _loadMultipleNativeAds(int count) {
+    if (_isPremiumUser) return;
+
     for (int i = 0; i < count; i++) {
       NativeAd(
-        adUnitId: nativeId,
+        adUnitId: AdIds.native,
         factoryId: 'listTile',
         request: const AdRequest(),
         listener: NativeAdListener(
           onAdLoaded: (ad) {
-            _nativeAds.add(ad as NativeAd); // ✅ use callback ad
-            log("✅ Native Loaded (${_nativeAds.length})");
+            _nativeAds.add(ad as NativeAd);
+            log('✅ Native loaded (${_nativeAds.length}/$count)');
           },
           onAdFailedToLoad: (ad, error) {
-            log("❌ Native Failed: $error");
+            log('❌ Native failed: $error');
             ad.dispose();
           },
+          onAdImpression: (_) => log('👁 Native impression'),
         ),
       ).load();
     }
   }
 
-  Widget nativeAdWidget(int index) {
-    if (_nativeAds.isEmpty) return const SizedBox();
-
+  Widget nativeAdWidget({int index = 0, double height = 120}) {
+    if (_isPremiumUser || _nativeAds.isEmpty) return const SizedBox.shrink();
     final ad = _nativeAds[index % _nativeAds.length];
-
-    return SizedBox(height: 120, child: AdWidget(ad: ad));
+    return SizedBox(height: height, child: AdWidget(ad: ad));
   }
 
-  // ================== DISPOSE ==================
-  void disposeAll() {
+  bool get hasNativeAds => _nativeAds.isNotEmpty;
+
+   void disposeAll() {
     _bannerAd?.dispose();
     _interstitialAd?.dispose();
     _rewardedAd?.dispose();
     _rewardedInterstitialAd?.dispose();
     _appOpenAd?.dispose();
-
-    for (var ad in _nativeAds) {
-      ad.dispose();
-    }
+    for (final ad in _nativeAds) ad.dispose();
     _nativeAds.clear();
+    _bannerAd              = null;
+    _interstitialAd        = null;
+    _rewardedAd            = null;
+    _rewardedInterstitialAd = null;
+    _appOpenAd             = null;
+    log('🗑 All ads disposed');
   }
 }
+//
+// AdsService.instance.bannerWidget()
+// AdsService.instance.showInterstitialWithFrequency();
+// AdsService.instance.showRewardedAd(
+// onRewarded: () => giveUserReward(),
+// onNotReady: () => showSnackbar("Ad not ready, try again"),
+// );
+// AdsService.instance.showAppOpenAd();
+// AdsService.instance.setPremiumUser(true); // sab ads band
